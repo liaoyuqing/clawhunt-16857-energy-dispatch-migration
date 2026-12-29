@@ -1,0 +1,30 @@
+reference solution applied to /app/gridshift
+............................                                             [100%]
+=============================== warnings summary ===============================
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/nodeids: [Errno 30] Read-only file system: '/tests/pytest-cache-files-nb4i0u6t'
+    config.cache.set("cache/nodeids", sorted(self.cached_nodeids))
+
+../usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51
+  /usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/stepwise: [Errno 30] Read-only file system: '/tests/pytest-cache-files-6fk5kbnd'
+    session.config.cache.set(STEPWISE_CACHE_DIR, [])
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+28 passed, 2 warnings in 77.04s (0:01:17)
+
+ Network grid16857_default Creating 
+ Network grid16857_default Created 
+ Container grid16857-db-1 Creating 
+ Container grid16857-db-1 Created 
+ Container grid16857-db-1 Starting 
+ Container grid16857-db-1 Started 
+ Container grid16857-db-1 Waiting 
+ Container grid16857-db-1 Healthy 
+ Container grid16857-app-run-4a4c7a7befb8 Creating 
+ Container grid16857-app-run-4a4c7a7befb8 Created 
+
+=== grading summary ===
+variant=reference
+pytest_exit=0
+reward=1
+elapsed_seconds=89.7

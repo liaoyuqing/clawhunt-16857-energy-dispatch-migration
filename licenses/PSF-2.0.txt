@@ -1,0 +1,8 @@
+Python Software Foundation License Version 2 (notice)
+
+The python:3.11-slim container base image is distributed by the Python
+Software Foundation under the PSF License Agreement Version 2. The license
+text is available at: https://docs.python.org/3/license.html
+
+The base image is pulled from Docker Hub at build time and is not
+redistributed inside this repository.

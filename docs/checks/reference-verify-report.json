@@ -1,0 +1,45 @@
+{
+  "balance_max_abs_mw": 2e-06,
+  "checks": {
+    "battery_power": 0,
+    "battery_soc": 0,
+    "coverage": 0,
+    "demand_balance": 0,
+    "min_up_down": 0,
+    "ramp": 0,
+    "renewable_bounds": 0,
+    "reserve": 0,
+    "soc_terminal": 0,
+    "thermal_capacity": 0,
+    "thermal_min_output": 0,
+    "tie_limit": 0
+  },
+  "coverage": {
+    "hours": 720,
+    "resources_expected": 576,
+    "resources_present": 576
+  },
+  "objective_breakdown": {
+    "thermal_marginal": 57550388.8041,
+    "thermal_noload": 12229175.98,
+    "thermal_startup": 24480.35,
+    "tie": 4594.6209
+  },
+  "objective_matches_report": true,
+  "objective_usd": 69808639.755,
+  "ok": true,
+  "report_objective_usd": 69808639.755,
+  "schema_version": "1.0",
+  "tolerances": {
+    "balance_mw": 0.05,
+    "capacity_mw": 0.01,
+    "cost_usd": 1.0,
+    "min_output_mw": 0.02,
+    "ramp_mw": 0.05,
+    "reserve_mw": 0.05,
+    "soc_mwh": 0.02,
+    "tie_mw": 0.01
+  },
+  "violation_examples": {},
+  "violations_count": 0
+}

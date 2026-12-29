@@ -1,0 +1,10 @@
+{
+  "actual_events": 8,
+  "evidence_files_checked": 13,
+  "horizon_hours": 72,
+  "ok": true,
+  "plan_milestones": 6,
+  "problems": [],
+  "total_planned_token_budget": 760000,
+  "total_planned_wait_seconds": 810
+}

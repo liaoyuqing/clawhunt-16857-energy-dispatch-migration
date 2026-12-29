@@ -1,0 +1,40 @@
+F...........................                                             [100%]
+=================================== FAILURES ===================================
+_________________________ test_migrate_cli_and_report __________________________
+/tests/test_outputs.py:126: in test_migrate_cli_and_report
+    assert report["legacy_rows_read"] == exp["legacy_rows_read"]
+E   assert 12696 == 12984
+=============================== warnings summary ===============================
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/nodeids: [Errno 30] Read-only file system: '/tests/pytest-cache-files-6roptkuk'
+    config.cache.set("cache/nodeids", sorted(self.cached_nodeids))
+
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:429
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:429: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/lastfailed: [Errno 30] Read-only file system: '/tests/pytest-cache-files-ynp45k8e'
+    config.cache.set("cache/lastfailed", self.lastfailed)
+
+../usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51
+  /usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/stepwise: [Errno 30] Read-only file system: '/tests/pytest-cache-files-icewmek5'
+    session.config.cache.set(STEPWISE_CACHE_DIR, [])
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED ../tests/test_outputs.py::test_migrate_cli_and_report - assert 12696 =...
+1 failed, 27 passed, 3 warnings in 132.95s (0:02:12)
+
+ Network grid16857_default Creating 
+ Network grid16857_default Created 
+ Container grid16857-db-1 Creating 
+ Container grid16857-db-1 Created 
+ Container grid16857-db-1 Starting 
+ Container grid16857-db-1 Started 
+ Container grid16857-db-1 Waiting 
+ Container grid16857-db-1 Healthy 
+ Container grid16857-app-run-cc127385340a Creating 
+ Container grid16857-app-run-cc127385340a Created 
+
+=== trial grading summary ===
+attempt_dir=docs\ac5-trial\attempt
+pytest_exit=1
+reward=0
+elapsed_seconds=144.7

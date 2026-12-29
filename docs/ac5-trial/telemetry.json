@@ -1,0 +1,21 @@
+{
+  "trial": "trial/16857",
+  "agent": "delivery-16857/trial-16857 (independent subagent, blind)",
+  "started_at": "2026-12-29T22:19:00+08:00",
+  "finished_at": "2026-12-29T22:54:58+08:00",
+  "wall_minutes": 39,
+  "tokens": null,
+  "tokens_note": "not exposed by the harness",
+  "model_report": {
+    "migrate_seconds": 20.7,
+    "solve_seconds": 107.3,
+    "verify_seconds": 42.4,
+    "objective_usd": 50281180.56,
+    "observations": 2880000,
+    "history_rows": 168000,
+    "schedule_rows": 414720
+  },
+  "grading": {
+    "see": "docs/ac5-trial/grading.log"
+  }
+}

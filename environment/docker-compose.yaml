@@ -1,0 +1,25 @@
+# Local/Harbor runtime for the GridShift B4 task: PostgreSQL 16 + GridShift app.
+# The credentials below are synthetic development values that only work inside this compose project.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: gridshift
+      POSTGRES_PASSWORD: "synthetic-gridshift-db-password"
+      POSTGRES_DB: gridshift
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gridshift -d gridshift"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  app:
+    build: .
+    environment:
+      # libpq reads PGPASSWORD; the DSN itself carries no embedded credential
+      GRIDSHIFT_DSN: "postgresql://gridshift@db:5432/gridshift"
+      PGPASSWORD: "synthetic-gridshift-db-password"
+      GRIDSHIFT_LEGACY_DIR: /app/legacy
+      GRIDSHIFT_OUT_DIR: /app/out
+    depends_on:
+      db:
+        condition: service_healthy

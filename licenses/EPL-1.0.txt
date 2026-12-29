@@ -1,0 +1,8 @@
+Eclipse Public License - v 1.0 (notice)
+
+The CBC mixed-integer/LP solver bundled inside the PuLP 3.3.2 wheel is
+licensed under the Eclipse Public License v 1.0. The full license text is
+available at: https://www.eclipse.org/legal/epl-v10.html
+
+CBC is installed at image build time via the PuLP wheel and is not
+redistributed inside this repository.

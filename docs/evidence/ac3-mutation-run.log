@@ -1,0 +1,25 @@
+### Full run (M01-M14): 13/14 killed; M10 survived with the initial tie-limit multiplier mutant
+all 14 mutant contexts match exactly once
+M01 killed=True exit=1 failed=12 127.7s 12 failed, 16 passed, 3 warnings in 113.58s (0:01:53)
+M02 killed=True exit=1 failed=1 86.8s 1 failed, 27 passed, 3 warnings in 82.07s (0:01:22)
+M03 killed=True exit=1 failed=6 152.8s 6 failed, 22 passed, 3 warnings in 149.61s (0:02:29)
+M04 killed=True exit=1 failed=9 65.1s 9 failed, 6 passed, 3 warnings, 13 errors in 59.73s
+M05 killed=True exit=1 failed=4 71.2s 4 failed, 11 passed, 3 warnings, 13 errors in 65.26s (0:01:05)
+M06 killed=True exit=1 failed=8 109.4s 8 failed, 20 passed, 3 warnings in 94.24s (0:01:34)
+M07 killed=True exit=1 failed=3 77.8s 3 failed, 25 passed, 3 warnings in 72.77s (0:01:12)
+M08 killed=True exit=1 failed=3 87.8s 3 failed, 25 passed, 3 warnings in 83.76s (0:01:23)
+M09 killed=True exit=1 failed=3 76.6s 3 failed, 25 passed, 3 warnings in 72.97s (0:01:12)
+M10 killed=False exit=0 failed=0 97.3s 28 passed, 2 warnings in 92.19s (0:01:32)
+M11 killed=True exit=1 failed=1 77.9s 1 failed, 27 passed, 3 warnings in 70.20s (0:01:10)
+M12 killed=True exit=1 failed=4 66.8s 4 failed, 24 passed, 3 warnings in 61.24s (0:01:01)
+M13 killed=True exit=1 failed=3 69.7s 3 failed, 25 passed, 3 warnings in 66.91s (0:01:06)
+M14 killed=True exit=1 failed=3 71.4s 3 failed, 25 passed, 3 warnings in 69.00s (0:01:08)
+MUTATION_SCORE 13/14 killed
+MUTATION_EXIT=1
+
+### M10 replacement mutant (thermal derate ignored), rerun with --only M10
+all 14 mutant contexts match exactly once
+M10 killed=True exit=1 failed=3 76.1s 3 failed, 25 passed, 3 warnings in 70.76s (0:01:10)
+MUTATION_SCORE 14/14 killed
+M10_EXIT=0
+

@@ -1,0 +1,37 @@
+docker :  Network grid16857ev_default Creating 
+所在位置 行:1 字符: 174
++ ... ork\16857'; docker compose -f environment/docker-compose.yaml -p grid ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ( Network grid16857ev_default Creating :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+ Network grid16857ev_default Created 
+ Container grid16857ev-db-1 Creating 
+ Container grid16857ev-db-1 Created 
+ Container grid16857ev-db-1 Starting 
+ Container grid16857ev-db-1 Started 
+ Container grid16857ev-db-1 Waiting 
+ Container grid16857ev-db-1 Healthy 
+ Container grid16857ev-app-run-919283f7ecaf Creating 
+ Container grid16857ev-app-run-919283f7ecaf Created 
+reference solution applied to /app/gridshift
+migrated 1000 series, 2880000 observations, 168000 history rows in 34.2s
+solved 360 substation-days, objective 69808639.75 USD, 414720 schedule rows in 40.1s
+verify ok=True violations=0 objective=69808639.75 USD
+MIGRATION {"dst_days": [{"hours": 25, "local_date": "2026-04-04", "timezone": "America/Santiago"}, {"hours": 23, "local_date": "2026-03-29", "timezone": "Europe/Paris"}], "history_rows_written": 168000, "kinds": {"battery_derate": 96, "demand": 12, "irradiance": 12, "reserve_requirement": 12, "resource_availability": 576, "solar_scenario": 36, "system_carbon": 1, "system_loss_factor": 1, "system_price": 1, "system_reserve_price": 1, "temperature": 12, "thermal_derate": 144, "tie_limit": 48, "wind_scenario": 36, "wind_speed": 12}, "legacy_files_read": 422, "legacy_rows_read": 12984, "missing_cells_filled_history": 2374, "missing_cells_filled_horizon": 7854, "observations_written": 2880000, "padding_rows_dropped": 1152, "phantom_cells_dropped": 498, "phantom_rows_dropped": 6, "repeated_cells_reconstructed": 498, "repeated_rows_reconstructed": 6, "series_total": 1000}
+SOLVE {"objective_breakdown": {"thermal_marginal": 57550388.8041, "thermal_noload": 12229175.98, "thermal_startup": 24480.35, "tie": 4594.6209}, "objective_usd": 69808639.755, "resources": 576, "schedule_rows": 414720, "schedule_sha256": "61540d554cd0b87df704f8ec8c4ca15fa682437050f459677dc22cc5e09fd6a3", "schedule_value_count": 414720, "status": "optimal", "substations": 12}
+SOLVER {"day_hours": 24, "days_solved": 360, "decomposition": "per substation per UTC day (24 h), carried commitment/SOC/ramp state", "engine": "PuLP", "gap_rel": 0.0, "name": "CBC", "optimal_days": 360, "pulp_version": "3.3.2", "solve_seconds": 30.36, "status_counts": {"Optimal": 360}, "time_limit_s": 8}
+VERIFY {"balance_max_abs_mw": 2e-06, "checks": {"battery_power": 0, "battery_soc": 0, "coverage": 0, "demand_balance": 0, "min_up_down": 0, "ramp": 0, "renewable_bounds": 0, "reserve": 0, "soc_terminal": 0, "thermal_capacity": 0, "thermal_min_output": 0, "tie_limit": 0}, "coverage": {"hours": 720, "resources_expected": 576, "resources_present": 576}, "objective_matches_report": true, "objective_usd": 69808639.755, "ok": true, "violations_count": 0}
+PIPELINE_EXIT=0
+docker :  Container grid16857ev-db-1 Stopping 
+所在位置 行:1 字符: 776
++ ... peline.log; docker compose -f environment/docker-compose.yaml -p grid ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ( Container grid16857ev-db-1 Stopping :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+ Container grid16857ev-db-1 Stopped 
+ Container grid16857ev-db-1 Removing 
+ Container grid16857ev-db-1 Removed 
+ Network grid16857ev_default Removing 
+ Network grid16857ev_default Removed 

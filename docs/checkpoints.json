@@ -1,0 +1,236 @@
+{
+  "anchor": "2026-12-29T04:06:14+08:00",
+  "horizon_hours": 72,
+  "milestones": [
+    {
+      "id": "M0",
+      "name": "Recon and data-contract design",
+      "window": {
+        "start_h": 0,
+        "end_h": 6
+      },
+      "deps": [],
+      "subtasks": [
+        "read REQUIREMENT.md and bidreport",
+        "design the 1000-series catalogue (576 availability + 424 auxiliary)",
+        "fix the UTC horizon with two DST transitions",
+        "draft the baseline package and task contract"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python environment/tools/gen_legacy.py --out _localdata/legacy",
+          "python docs/check_trace.py"
+        ],
+        "expected": [
+          "426 legacy files, 12984 rows, 1007520 cells",
+          "check_trace ok=true"
+        ],
+        "evidence": [
+          "docs/checks/data-manifest.json",
+          "docs/checks/repo-tree.txt"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC4"
+      ],
+      "token_budget": 60000,
+      "wait_seconds": 60
+    },
+    {
+      "id": "M1",
+      "name": "Deterministic legacy exports and container",
+      "window": {
+        "start_h": 6,
+        "end_h": 18
+      },
+      "deps": [
+        "M0"
+      ],
+      "subtasks": [
+        "write gen_legacy.py (thermal/wind/solar/battery/tie, Paris/Santiago zones)",
+        "seed blank cells and DST defects deterministically",
+        "pin requirements and build the image",
+        "verify the dataset manifest inside the image"
+      ],
+      "checkpoint": {
+        "commands": [
+          "docker compose -f environment/docker-compose.yaml -p grid16857 build app"
+        ],
+        "expected": [
+          "image builds offline at run time",
+          "/app/legacy has 426 files and 12984 rows",
+          "expected observations 2880000"
+        ],
+        "evidence": [
+          "docs/evidence/ac1-build.log",
+          "docs/checks/data-manifest.json"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC6"
+      ],
+      "token_budget": 120000,
+      "wait_seconds": 90
+    },
+    {
+      "id": "M2",
+      "name": "Migration layer: DST, scales, fill, 15-minute load",
+      "window": {
+        "start_h": 18,
+        "end_h": 30
+      },
+      "deps": [
+        "M1"
+      ],
+      "subtasks": [
+        "resolve IANA local hours to UTC",
+        "drop 6 phantom rows, reconstruct 6 repeated hours",
+        "apply catalog scales and linear interpolation",
+        "zero-order-hold 15-minute expansion and COPY into PostgreSQL 16",
+        "write migration_report.json"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python -m gridshift migrate (inside the task container)"
+        ],
+        "expected": [
+          "observations_15m = 2880000 rows (1000 x 2880)",
+          "history_hourly = 168000 rows (1000 x 168)",
+          "6 phantom rows dropped, 6 repeated rows reconstructed"
+        ],
+        "evidence": [
+          "docs/evidence/ac2-reference.log"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC2"
+      ],
+      "token_budget": 160000,
+      "wait_seconds": 120
+    },
+    {
+      "id": "M3",
+      "name": "Upgraded dispatch optimizer and verify",
+      "window": {
+        "start_h": 30,
+        "end_h": 46
+      },
+      "deps": [
+        "M2"
+      ],
+      "subtasks": [
+        "build hourly inputs from 15-minute means",
+        "PuLP/CBC daily LPs with carried ramp, commitment and SOC state",
+        "thermal/wind/solar/battery/tie/reserve constraints and cost objective",
+        "verify CLI with 12 check families",
+        "write schedule.csv and dispatch_report.json"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python -m gridshift solve",
+          "python -m gridshift verify"
+        ],
+        "expected": [
+          "360 substation-days solved",
+          "schedule.csv 414720 rows",
+          "verify ok=true with 0 violations"
+        ],
+        "evidence": [
+          "docs/evidence/ac2-reference.log"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC2"
+      ],
+      "token_budget": 160000,
+      "wait_seconds": 120
+    },
+    {
+      "id": "M4",
+      "name": "Hidden grading suite and oracle budget",
+      "window": {
+        "start_h": 46,
+        "end_h": 58
+      },
+      "deps": [
+        "M1",
+        "M2",
+        "M3"
+      ],
+      "subtasks": [
+        "independent oracle (expected dataset + constraint checker)",
+        "28 black-box tests",
+        "reference = reward 1, baseline = reward 0",
+        "fix oracle cost constant from the measured reference run"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python scripts/grade.py --variant reference --no-build --log docs/evidence/ac2-reference.log",
+          "python scripts/grade.py --variant baseline --no-build --log docs/evidence/ac2-baseline.log"
+        ],
+        "expected": [
+          "reference: 28 passed, pytest_exit 0, reward 1",
+          "baseline: pytest_exit non-zero, reward 0"
+        ],
+        "evidence": [
+          "docs/evidence/ac2-reference.log",
+          "docs/evidence/ac2-baseline.log"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC2"
+      ],
+      "token_budget": 140000,
+      "wait_seconds": 180
+    },
+    {
+      "id": "M5",
+      "name": "Mutation testing, model trial, audit, evidence freeze",
+      "window": {
+        "start_h": 58,
+        "end_h": 72
+      },
+      "deps": [
+        "M4"
+      ],
+      "subtasks": [
+        "14 single-point non-equivalent mutants, full suite per mutant",
+        "independent blind model trial and grading",
+        "anti-cheat audit script and verdict",
+        "licenses/sources, anonymous repository check, handoff review"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python scripts/run_mutations.py",
+          "python docs/audit_trial.py --trial-dir docs/ac5-trial --baseline environment/gridshift --tests-dir tests --patch docs/ac5-trial/patch.diff --grading-log docs/ac5-trial/grading.log --hashes docs/ac5-trial/tests-sha256.json --out docs/ac5-audit.txt",
+          "python docs/check_trace.py"
+        ],
+        "expected": [
+          "mutation score 14/14 killed",
+          "audit verdict PASS",
+          "check_trace ok=true"
+        ],
+        "evidence": [
+          "docs/evidence/ac3-mutation-run.log",
+          "docs/ac3-mutation.jsonl",
+          "docs/mutation-report.md",
+          "docs/ac5-audit.txt",
+          "docs/evidence/ac4-check-trace.log"
+        ]
+      },
+      "ac": [
+        "AC3",
+        "AC4",
+        "AC5",
+        "AC6"
+      ],
+      "token_budget": 120000,
+      "wait_seconds": 240
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="230" viewBox="0 0 980 230" font-family="Helvetica, Arial, sans-serif">
+<defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#334155"/></marker></defs>
+<rect x="0" y="0" width="980" height="230" fill="#f8fafc"/>
+<text x="490" y="26" text-anchor="middle" font-size="16" font-weight="bold" fill="#0f172a">GridShift B4 — milestone dependency graph (H0–H72)</text>
+<rect x="20" y="70" width="140" height="70" rx="8" fill="#e0f2fe" stroke="#0369a1" stroke-width="2"/>
+<text x="90" y="95" text-anchor="middle" font-size="14" font-weight="bold" fill="#0c4a6e">M0</text>
+<text x="90" y="115" text-anchor="middle" font-size="10" fill="#0f172a">Recon and data contract</text>
+<text x="90" y="131" text-anchor="middle" font-size="10" fill="#334155">H0–H6</text>
+<line x1="160" y1="105" x2="180" y2="105" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="180" y="70" width="140" height="70" rx="8" fill="#e0f2fe" stroke="#0369a1" stroke-width="2"/>
+<text x="250" y="95" text-anchor="middle" font-size="14" font-weight="bold" fill="#0c4a6e">M1</text>
+<text x="250" y="115" text-anchor="middle" font-size="10" fill="#0f172a">Legacy exports + container</text>
+<text x="250" y="131" text-anchor="middle" font-size="10" fill="#334155">H6–H18</text>
+<line x1="320" y1="105" x2="340" y2="105" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="340" y="70" width="140" height="70" rx="8" fill="#e0f2fe" stroke="#0369a1" stroke-width="2"/>
+<text x="410" y="95" text-anchor="middle" font-size="14" font-weight="bold" fill="#0c4a6e">M2</text>
+<text x="410" y="115" text-anchor="middle" font-size="10" fill="#0f172a">Migration layer</text>
+<text x="410" y="131" text-anchor="middle" font-size="10" fill="#334155">H18–H30</text>
+<line x1="480" y1="105" x2="500" y2="105" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="500" y="70" width="140" height="70" rx="8" fill="#e0f2fe" stroke="#0369a1" stroke-width="2"/>
+<text x="570" y="95" text-anchor="middle" font-size="14" font-weight="bold" fill="#0c4a6e">M3</text>
+<text x="570" y="115" text-anchor="middle" font-size="10" fill="#0f172a">Dispatch optimizer + verify</text>
+<text x="570" y="131" text-anchor="middle" font-size="10" fill="#334155">H30–H46</text>
+<line x1="640" y1="105" x2="660" y2="105" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="660" y="70" width="140" height="70" rx="8" fill="#e0f2fe" stroke="#0369a1" stroke-width="2"/>
+<text x="730" y="95" text-anchor="middle" font-size="14" font-weight="bold" fill="#0c4a6e">M4</text>
+<text x="730" y="115" text-anchor="middle" font-size="10" fill="#0f172a">Hidden grading suite</text>
+<text x="730" y="131" text-anchor="middle" font-size="10" fill="#334155">H46–H58</text>
+<line x1="800" y1="105" x2="820" y2="105" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="820" y="70" width="140" height="70" rx="8" fill="#e0f2fe" stroke="#0369a1" stroke-width="2"/>
+<text x="890" y="95" text-anchor="middle" font-size="14" font-weight="bold" fill="#0c4a6e">M5</text>
+<text x="890" y="115" text-anchor="middle" font-size="10" fill="#0f172a">Mutation, trial, audit</text>
+<text x="890" y="131" text-anchor="middle" font-size="10" fill="#334155">H58–H72</text>
+<path d="M 170 70 C 170 40, 560 40, 560 70" fill="none" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<path d="M 330 70 C 330 52, 560 52, 560 68" fill="none" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<text x="490" y="170" text-anchor="middle" font-size="11" fill="#475569">Solid: sequential hand-off. Dashed: M1 → M4 (dataset for the grader), M2 → M4 (migration tables for the grader).</text>
+<text x="490" y="196" text-anchor="middle" font-size="11" fill="#475569">Checkpoints in docs/checkpoints.json; timestamps and token budgets in docs/timeline.jsonl.</text>
+</svg>

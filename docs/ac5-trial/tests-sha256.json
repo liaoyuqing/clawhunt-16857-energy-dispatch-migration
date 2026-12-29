@@ -1,0 +1,8 @@
+{
+  "tests/test_outputs.py": "d5234382e7f9290257cd0ac0932ed6f99e472801490eb705f3278043da47febd",
+  "tests/oracle.py": "20c2e651819ad4fb8aa9291cf6bae23037f77cac753b8a097ed18676157da318",
+  "tests/test.sh": "e175561bd8932d0fdb2243e84bd1dd0561d1de81da5b1e6bd1bb269445ae725e",
+  "scripts/grade_attempt.py": "44152097566dc4d1aaa9e9f71ba4d5a1752e290a76f3acfbed9edbaf0556fe11",
+  "environment/Dockerfile": "1853634776830f4ca4887392cfcfcf5a269feee1e62a0274d6eb4cc05d337311",
+  "environment/requirements.txt": "45179a8dcb0d38238b7ac3ad55127dd96ea09183535c6547303bd87b4648a038"
+}

@@ -1,0 +1,1365 @@
+diff --git a/gridshift/__init__.py b/gridshift/__init__.py
+index d23e608..73e9315 100644
+--- a/gridshift/__init__.py
++++ b/gridshift/__init__.py
+@@ -1,3 +1,3 @@
+-"""GridShift v1 (legacy baseline) - naive hourly pipeline awaiting the B4 upgrade."""
++"""GridShift B4: canonical 15-minute migration and day-ahead dispatch upgrade."""
+ 
+-__version__ = "1.0.0-legacy"
++__version__ = "1.0.0"
+diff --git a/gridshift/__main__.py b/gridshift/__main__.py
+index ae64b44..c838439 100644
+--- a/gridshift/__main__.py
++++ b/gridshift/__main__.py
+@@ -2,7 +2,6 @@
+ import argparse
+ import sys
+ 
+-from .legacy_naive import migrate, solve, verify
+ from .common import DEFAULT_DSN, DEFAULT_LEGACY_DIR, DEFAULT_OUT_DIR
+ 
+ 
+@@ -16,12 +15,16 @@ def main(argv=None):
+         p.add_argument("--out", default=DEFAULT_OUT_DIR)
+     args = parser.parse_args(argv)
+     if args.command == "migrate":
++        from .migrate import migrate
+         migrate(args.legacy_dir, args.dsn, args.out)
+-    elif args.command == "solve":
+-        solve(args.legacy_dir, args.dsn, args.out)
+-    else:
+-        verify(args.legacy_dir, args.dsn, args.out)
+-    return 0
++        return 0
++    if args.command == "solve":
++        from .dispatch import run_solve
++        run_solve(args.legacy_dir, args.dsn, args.out)
++        return 0
++    from .verify import verify
++    report = verify(args.legacy_dir, args.dsn, args.out)
++    return 0 if report.get("ok") else 1
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/gridshift/canonical.py b/gridshift/canonical.py
+new file mode 100644
+index 0000000..ce953cd
+--- /dev/null
++++ b/gridshift/canonical.py
+@@ -0,0 +1,296 @@
++"""Canonical calendar / DST repair and filled series reconstruction for GridShift."""
++from __future__ import annotations
++
++import csv
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++from zoneinfo import ZoneInfo
++
++UTC = timezone.utc
++HORIZON_START = datetime(2026, 3, 20, tzinfo=UTC)
++HORIZON_END = datetime(2026, 4, 19, tzinfo=UTC)
++HORIZON_HOURS = 720
++HISTORY_START = datetime(2026, 3, 13, tzinfo=UTC)
++HISTORY_END = HORIZON_START
++HISTORY_HOURS = 168
++STEPS_15M = 2880
++SYSTEM_COLUMNS = ["PRICE_CENTS", "RESERVE_PRICE", "LOSS_FACTOR", "CARBON_INTENSITY"]
++
++
++def _read_csv(path):
++    with Path(path).open("r", encoding="utf-8", newline="") as fh:
++        return list(csv.DictReader(fh))
++
++
++def read_catalog(legacy_dir):
++    return _read_csv(Path(legacy_dir) / "series_catalog.csv")
++
++
++def read_substations(legacy_dir):
++    rows = _read_csv(Path(legacy_dir) / "params" / "substations.csv")
++    return {r["substation"]: r for r in rows}
++
++
++def read_resources(legacy_dir):
++    return _read_csv(Path(legacy_dir) / "params" / "resources.csv")
++
++
++def parse_local(text):
++    return datetime.strptime(text.strip(), "%Y-%m-%d %H:%M")
++
++
++def parse_utc_naive(text):
++    return datetime.strptime(text.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
++
++
++def _utc_instants(naive, tz):
++    """Return (exists, [utc fold0, utc fold1 if ambiguous])."""
++    dt0 = naive.replace(tzinfo=tz, fold=0)
++    utc0 = dt0.astimezone(UTC)
++    if utc0.astimezone(tz).replace(tzinfo=None) != naive:
++        return False, [utc0]
++    utc1 = naive.replace(tzinfo=tz, fold=1).astimezone(UTC)
++    if utc1 != utc0:
++        return True, [utc0, utc1]
++    return True, [utc0]
++
++
++def fill_values(values, scale):
++    """Fill None items with linear interpolation over index; returns (scaled list, filled count)."""
++    n = len(values)
++    filled = sum(1 for v in values if v is None)
++    if not n:
++        return [], 0
++    prev = [-1] * n
++    last = -1
++    for i, v in enumerate(values):
++        if v is not None:
++            last = i
++        prev[i] = last
++    nxt = [-1] * n
++    last = -1
++    for i in range(n - 1, -1, -1):
++        if values[i] is not None:
++            last = i
++        nxt[i] = last
++    out = [0.0] * n
++    for i, v in enumerate(values):
++        if v is not None:
++            out[i] = v
++            continue
++        l = prev[i]
++        r = nxt[i]
++        if l >= 0 and r >= 0:
++            out[i] = values[l] + (values[r] - values[l]) * (i - l) / (r - l)
++        elif l >= 0:
++            out[i] = values[l]
++        elif r >= 0:
++            out[i] = values[r]
++        else:
++            out[i] = 0.0
++    return [v * scale for v in out], filled
++
++
++def build_canonical(legacy_dir):
++    """Read and repair all legacy exports, returning canonical hourly arrays + counters."""
++    legacy_dir = Path(legacy_dir)
++    catalog = read_catalog(legacy_dir)
++    substations = read_substations(legacy_dir)
++    subs = list(substations.keys())
++    sub_series = {s: [] for s in subs}
++    sys_series = []
++    for r in catalog:
++        item = dict(r)
++        item["scale"] = float(item["scale"])
++        if item["source"] == "substation":
++            sub_series[item["substation"]].append(item)
++        else:
++            sys_series.append(item)
++
++    stats = {
++        "legacy_files_read": 0,
++        "horizon_day_rows": 0,
++        "history_sub_rows_in_window": 0,
++        "history_system_rows_in_window": 0,
++        "system_rows": 0,
++        "phantom_rows_dropped": 0,
++        "phantom_cells_dropped": 0,
++        "repeated_rows_reconstructed": 0,
++        "repeated_cells_reconstructed": 0,
++        "padding_rows_dropped": 0,
++        "duplicate_rows": 0,
++        "missing_cells_filled_horizon": 0,
++        "missing_cells_filled_history": 0,
++    }
++
++    horizon = {}
++    history = {}
++
++    for sub in subs:
++        tz = ZoneInfo(substations[sub]["timezone"])
++        items = sub_series[sub]
++        ncols = len(items)
++        by_utc = {}
++        for path in sorted((legacy_dir / sub).glob("*.csv")):
++            rows = _read_csv(path)
++            stats["legacy_files_read"] += 1
++            stats["horizon_day_rows"] += len(rows)
++            for row in rows:
++                naive = parse_local(row["local_time"])
++                exists, instants = _utc_instants(naive, tz)
++                if not exists:
++                    stats["phantom_rows_dropped"] += 1
++                    stats["phantom_cells_dropped"] += ncols
++                    continue
++                if len(instants) > 1 and HORIZON_START <= instants[1] < HORIZON_END:
++                    stats["repeated_rows_reconstructed"] += 1
++                    stats["repeated_cells_reconstructed"] += ncols
++                for j, utc in enumerate(instants):
++                    if HORIZON_START <= utc < HORIZON_END:
++                        if utc in by_utc:
++                            stats["duplicate_rows"] += 1
++                        else:
++                            by_utc[utc] = row
++                    elif j == 0:
++                        stats["padding_rows_dropped"] += 1
++        for item in items:
++            col = item["legacy_column"]
++            raw = []
++            for h in range(HORIZON_HOURS):
++                row = by_utc.get(HORIZON_START + timedelta(hours=h))
++                if row is None:
++                    raw.append(None)
++                    continue
++                text = row.get(col, "")
++                raw.append(None if text is None or text.strip() == "" else float(text))
++            vals, filled = fill_values(raw, item["scale"])
++            stats["missing_cells_filled_horizon"] += filled
++            horizon[item["series_id"]] = vals
++
++        # history for this substation
++        by_utc_h = {}
++        hist_path = legacy_dir / "history" / (sub + ".csv")
++        rows = _read_csv(hist_path)
++        stats["legacy_files_read"] += 1
++        for row in rows:
++            naive = parse_local(row["local_time"])
++            exists, instants = _utc_instants(naive, tz)
++            if not exists:
++                continue
++            for utc in instants:
++                if HISTORY_START <= utc < HISTORY_END:
++                    if utc not in by_utc_h:
++                        by_utc_h[utc] = row
++                        stats["history_sub_rows_in_window"] += 1
++        for item in items:
++            col = item["legacy_column"]
++            raw = []
++            for h in range(HISTORY_HOURS):
++                row = by_utc_h.get(HISTORY_START + timedelta(hours=h))
++                if row is None:
++                    raw.append(None)
++                    continue
++                text = row.get(col, "")
++                raw.append(None if text is None or text.strip() == "" else float(text))
++            vals, filled = fill_values(raw, item["scale"])
++            stats["missing_cells_filled_history"] += filled
++            history[item["series_id"]] = vals
++
++    # system horizon
++    sys_rows = _read_csv(legacy_dir / "system.csv")
++    stats["legacy_files_read"] += 1
++    stats["system_rows"] = len(sys_rows)
++    by_utc_s = {}
++    for row in sys_rows:
++        utc = parse_utc_naive(row["utc_time"])
++        if HORIZON_START <= utc < HORIZON_END:
++            by_utc_s.setdefault(utc, row)
++    for item in sys_series:
++        col = item["legacy_column"]
++        raw = []
++        for h in range(HORIZON_HOURS):
++            row = by_utc_s.get(HORIZON_START + timedelta(hours=h))
++            if row is None:
++                raw.append(None)
++                continue
++            text = row.get(col, "")
++            raw.append(None if text is None or text.strip() == "" else float(text))
++        vals, filled = fill_values(raw, item["scale"])
++        stats["missing_cells_filled_horizon"] += filled
++        horizon[item["series_id"]] = vals
++
++    # system history
++    hs_rows = _read_csv(legacy_dir / "history" / "system.csv")
++    stats["legacy_files_read"] += 1
++    by_utc_hs = {}
++    for row in hs_rows:
++        utc = parse_utc_naive(row["utc_time"])
++        if HISTORY_START <= utc < HISTORY_END:
++            if utc not in by_utc_hs:
++                by_utc_hs[utc] = row
++                stats["history_system_rows_in_window"] += 1
++    for item in sys_series:
++        col = item["legacy_column"]
++        raw = []
++        for h in range(HISTORY_HOURS):
++            row = by_utc_hs.get(HISTORY_START + timedelta(hours=h))
++            if row is None:
++                raw.append(None)
++                continue
++            text = row.get(col, "")
++            raw.append(None if text is None or text.strip() == "" else float(text))
++        vals, filled = fill_values(raw, item["scale"])
++        stats["missing_cells_filled_history"] += filled
++        history[item["series_id"]] = vals
++
++    stats["legacy_rows_read"] = (
++        stats["horizon_day_rows"]
++        + stats["system_rows"]
++        + stats["history_sub_rows_in_window"]
++        + stats["history_system_rows_in_window"]
++    )
++    return {
++        "catalog": catalog,
++        "substations": substations,
++        "sub_series": sub_series,
++        "sys_series": sys_series,
++        "horizon": horizon,
++        "history": history,
++        "stats": stats,
++    }
++
++
++def compute_dst_days(substations):
++    out = []
++    start_date = (HORIZON_START - timedelta(days=2)).date()
++    end_date = (HORIZON_END + timedelta(days=2)).date()
++    for tzname in sorted(set(r["timezone"] for r in substations.values())):
++        tz = ZoneInfo(tzname)
++        d = start_date
++        while d <= end_date:
++            s = datetime(d.year, d.month, d.day, tzinfo=tz).astimezone(UTC)
++            nd = d + timedelta(days=1)
++            e = datetime(nd.year, nd.month, nd.day, tzinfo=tz).astimezone(UTC)
++            hours = (e - s).total_seconds() / 3600.0
++            if s >= HORIZON_START and e <= HORIZON_END and abs(hours - 24.0) > 1e-9:
++                out.append({"timezone": tzname, "local_date": d.isoformat(), "hours": int(round(hours))})
++            d = nd
++    out.sort(key=lambda x: (x["local_date"], x["timezone"]))
++    return out
++
++
++def kind_counts(catalog):
++    counts = {}
++    for r in catalog:
++        counts[r["kind"]] = counts.get(r["kind"], 0) + 1
++    return {k: counts[k] for k in sorted(counts)}
++
++
++def scaled_kinds(catalog):
++    agg = {}
++    for r in catalog:
++        scale = float(r["scale"])
++        if abs(scale - 1.0) > 1e-12:
++            entry = agg.setdefault(r["kind"], {"kind": r["kind"], "scale": scale, "series": 0})
++            entry["series"] += 1
++    return [agg[k] for k in sorted(agg)]
+diff --git a/gridshift/dispatch.py b/gridshift/dispatch.py
+new file mode 100644
+index 0000000..f61bada
+--- /dev/null
++++ b/gridshift/dispatch.py
+@@ -0,0 +1,410 @@
++"""Day-ahead dispatch solver: per-substation-day MILP with carried state."""
++from __future__ import annotations
++
++import hashlib
++import json
++import time
++from datetime import timedelta
++from pathlib import Path
++
++import pulp
++
++from .canonical import HORIZON_HOURS, HORIZON_START, STEPS_15M
++from .inputs import load_inputs
++
++DAY_HOURS = 24
++N_DAYS = HORIZON_HOURS // DAY_HOURS
++DEFAULT_TIME_LIMIT = 2.5
++DEFAULT_GAP_REL = 0.002
++BATTERY_EPS = 1e-6
++
++
++def _initial_state(data):
++    thermal = {}
++    battery = {}
++    tie = {}
++    for r in data["resources"]:
++        rid = r["resource_id"]
++        if r["type"] == "thermal":
++            u = int(r["initial_online"])
++            count = abs(int(r["initial_hours"]))
++            thermal[rid] = {
++                "p": float(r["initial_output_mw"]),
++                "u": u,
++                "count": count,
++            }
++        elif r["type"] == "battery":
++            battery[rid] = {"soc": float(r["initial_soc_mwh"])}
++        elif r["type"] == "tie":
++            tie[rid] = {"p": float(r["initial_output_mw"])}
++    return {"thermal": thermal, "battery": battery, "tie": tie}
++
++
++def _day_lp(data, day, state, last_day, time_limit, gap_rel, msg=False, extra_direction=None):
++    """Build and solve one 24h MILP. Returns (prob, vars, context) or status info."""
++    h0 = day * DAY_HOURS
++    T = DAY_HOURS
++    prob = pulp.LpProblem("gridshift_%s_d%02d" % (data["substation"], day), pulp.LpMinimize)
++    resources = data["resources"]
++    thermals = [r for r in resources if r["type"] == "thermal"]
++    winds = [r for r in resources if r["type"] == "wind"]
++    solars = [r for r in resources if r["type"] == "solar"]
++    batteries = [r for r in resources if r["type"] == "battery"]
++    ties = [r for r in resources if r["type"] == "tie"]
++    demand = data["demand"]
++    reserve = data["reserve"]
++
++    pth, uth, sth, wth = {}, {}, {}, {}
++    pw, ps, pbat_d, pbat_c, socv, ptie = {}, {}, {}, {}, {}, {}
++
++    for r in thermals:
++        rid = r["resource_id"]
++        cap = r["capacity_mw"]
++        pmin = r["pmin_ratio"] * cap
++        ramp = r["ramp_ratio"] * cap
++        st = state["thermal"][rid]
++        init_u = st["u"]
++        init_count = st["count"]
++        min_up = int(r["min_up_h"])
++        min_down = int(r["min_down_h"])
++        for t in range(T):
++            h = h0 + t
++            pmax = cap * r["availability"][h] * (1.0 - r["derate"][h])
++            if pmax < 0.0:
++                pmax = 0.0
++            pth[rid, t] = pulp.LpVariable("p_%s_%d" % (rid, t), lowBound=0.0, upBound=pmax)
++            uth[rid, t] = pulp.LpVariable("u_%s_%d" % (rid, t), cat="Binary")
++            sth[rid, t] = pulp.LpVariable("su_%s_%d" % (rid, t), lowBound=0.0)
++            wth[rid, t] = pulp.LpVariable("sd_%s_%d" % (rid, t), lowBound=0.0)
++            prob += pth[rid, t] >= pmin * uth[rid, t]
++            prob += pth[rid, t] <= pmax * uth[rid, t]
++        for t in range(T):
++            if t == 0:
++                prev_p = st["p"]
++                prev_u = init_u
++            else:
++                prev_p = pth[rid, t - 1]
++                prev_u = uth[rid, t - 1]
++            prob += pth[rid, t] - prev_p <= ramp
++            prob += prev_p - pth[rid, t] <= ramp
++            prob += sth[rid, t] >= uth[rid, t] - prev_u
++            prob += sth[rid, t] <= uth[rid, t]
++            prob += sth[rid, t] <= 1 - prev_u
++            prob += wth[rid, t] >= prev_u - uth[rid, t]
++            prob += wth[rid, t] <= 1 - uth[rid, t]
++            prob += wth[rid, t] <= prev_u
++        # minimum up / down, truncated at the day boundary (the next day carries the state)
++        for t in range(T):
++            L = min(min_up, T - t)
++            prob += pulp.lpSum(uth[rid, tau] for tau in range(t, t + L)) >= L * sth[rid, t]
++            Ld = min(min_down, T - t)
++            prob += pulp.lpSum(uth[rid, tau] for tau in range(t, t + Ld)) <= Ld * (1 - wth[rid, t])
++        if init_u == 1 and init_count < min_up:
++            for t in range(min(min_up - init_count, T)):
++                prob += uth[rid, t] == 1
++        if init_u == 0 and init_count < min_down:
++            for t in range(min(min_down - init_count, T)):
++                prob += uth[rid, t] == 0
++
++    for r in winds + solars:
++        rid = r["resource_id"]
++        cap = r["capacity_mw"]
++        target = pw if r["type"] == "wind" else ps
++        for t in range(T):
++            h = h0 + t
++            ub = cap * r["availability"][h]
++            if ub < 0.0:
++                ub = 0.0
++            target[rid, t] = pulp.LpVariable("r_%s_%d" % (rid, t), lowBound=0.0, upBound=ub)
++
++    for r in batteries:
++        rid = r["resource_id"]
++        cap = r["capacity_mw"]
++        eta = r["eta"]
++        E = 4.0 * cap
++        soc_min = r["soc_min_ratio"] * E
++        soc_max = r["soc_max_ratio"] * E
++        soc_start = state["battery"][rid]["soc"]
++        prev_soc = soc_start
++        for t in range(T):
++            h = h0 + t
++            pmax = cap * r["availability"][h] * (1.0 - r["derate"][h])
++            if pmax < 0.0:
++                pmax = 0.0
++            pbat_d[rid, t] = pulp.LpVariable("bd_%s_%d" % (rid, t), lowBound=0.0, upBound=pmax)
++            pbat_c[rid, t] = pulp.LpVariable("bc_%s_%d" % (rid, t), lowBound=0.0, upBound=pmax)
++            socv[rid, t] = pulp.LpVariable("soc_%s_%d" % (rid, t), lowBound=soc_min, upBound=soc_max)
++            prob += socv[rid, t] == prev_soc - pbat_d[rid, t] / eta + pbat_c[rid, t] * eta
++            prev_soc = socv[rid, t]
++        if last_day:
++            prob += socv[rid, T - 1] >= float(r["initial_soc_mwh"])
++        if extra_direction:
++            for (erid, et) in extra_direction:
++                if erid == rid:
++                    z = pulp.LpVariable("z_%s_%d" % (rid, et), cat="Binary")
++                    pm = cap * r["availability"][h0 + et] * (1.0 - r["derate"][h0 + et])
++                    prob += pbat_d[rid, et] <= pm * z
++                    prob += pbat_c[rid, et] <= pm * (1 - z)
++
++    for r in ties:
++        rid = r["resource_id"]
++        cap = r["capacity_mw"]
++        ramp = r["ramp_ratio"] * cap
++        st = state["tie"][rid]
++        for t in range(T):
++            h = h0 + t
++            ub = min(cap, r["tie_limit"][h]) * r["availability"][h]
++            if ub < 0.0:
++                ub = 0.0
++            ptie[rid, t] = pulp.LpVariable("tie_%s_%d" % (rid, t), lowBound=0.0, upBound=ub)
++            prev_p = st["p"] if t == 0 else ptie[rid, t - 1]
++            prob += ptie[rid, t] - prev_p <= ramp
++            prob += prev_p - ptie[rid, t] <= ramp
++
++    for t in range(T):
++        h = h0 + t
++        prob += (
++            pulp.lpSum(pth[r["resource_id"], t] for r in thermals)
++            + pulp.lpSum(pw[r["resource_id"], t] for r in winds)
++            + pulp.lpSum(ps[r["resource_id"], t] for r in solars)
++            + pulp.lpSum(pbat_d[r["resource_id"], t] - pbat_c[r["resource_id"], t] for r in batteries)
++            + pulp.lpSum(ptie[r["resource_id"], t] for r in ties)
++            == demand[h]
++        )
++        thermal_reserve = pulp.lpSum(
++            r["capacity_mw"] * r["availability"][h] * (1.0 - r["derate"][h]) - pth[r["resource_id"], t]
++            for r in thermals
++        )
++        battery_reserve = pulp.lpSum(
++            r["capacity_mw"] * r["availability"][h] * (1.0 - r["derate"][h]) - pbat_d[r["resource_id"], t]
++            for r in batteries
++        )
++        prob += thermal_reserve + battery_reserve >= reserve[h]
++
++    prob += (
++        pulp.lpSum(r["marginal_cost"] * pth[r["resource_id"], t] for r in thermals for t in range(T))
++        + pulp.lpSum(r["no_load_cost"] * uth[r["resource_id"], t] for r in thermals for t in range(T))
++        + pulp.lpSum(r["startup_cost"] * sth[r["resource_id"], t] for r in thermals for t in range(T))
++        + pulp.lpSum(r["marginal_cost"] * ptie[r["resource_id"], t] for r in ties for t in range(T))
++        + BATTERY_EPS * pulp.lpSum(pbat_d[r["resource_id"], t] + pbat_c[r["resource_id"], t] for r in batteries for t in range(T))
++    )
++
++    solver = pulp.PULP_CBC_CMD(msg=msg, timeLimit=time_limit, gapRel=gap_rel, threads=1)
++    prob.solve(solver)
++    ctx = {
++        "h0": h0, "T": T, "thermals": thermals, "winds": winds, "solars": solars,
++        "batteries": batteries, "ties": ties,
++        "pth": pth, "uth": uth, "sth": sth, "wth": wth, "pw": pw, "ps": ps,
++        "pbat_d": pbat_d, "pbat_c": pbat_c, "socv": socv, "ptie": ptie,
++    }
++    return prob, ctx
++
++
++def solve_substation(data, time_limit=DEFAULT_TIME_LIMIT, gap_rel=DEFAULT_GAP_REL, verbose=False):
++    state = _initial_state(data)
++    schedule = {r["resource_id"]: [0.0] * HORIZON_HOURS for r in data["resources"]}
++    daily = []
++    breakdown = {"thermal_marginal": 0.0, "thermal_noload": 0.0, "thermal_startup": 0.0, "tie": 0.0}
++    status_counts = {}
++    optimal_days = 0
++    solve_seconds = 0.0
++    for day in range(N_DAYS):
++        last_day = day == N_DAYS - 1
++        t0 = time.perf_counter()
++        prob, ctx = _day_lp(data, day, state, last_day, time_limit, gap_rel, msg=False)
++        # Guard against rare simultaneous battery charge/discharge picked by the LP.
++        for _retry in range(3):
++            bad = []
++            for r in ctx["batteries"]:
++                rid = r["resource_id"]
++                for t in range(DAY_HOURS):
++                    d = ctx["pbat_d"][rid, t].varValue or 0.0
++                    c = ctx["pbat_c"][rid, t].varValue or 0.0
++                    if d > 1e-6 and c > 1e-6:
++                        bad.append((rid, t))
++            if not bad:
++                break
++            prob, ctx = _day_lp(data, day, state, last_day, time_limit, gap_rel, msg=False, extra_direction=bad)
++        solve_seconds += time.perf_counter() - t0
++        lp_status = pulp.LpStatus.get(prob.status, str(prob.status))
++        status_counts[lp_status] = status_counts.get(lp_status, 0) + 1
++        if lp_status == "Optimal":
++            optimal_days += 1
++        h0 = ctx["h0"]
++        T = ctx["T"]
++        day_cost = 0.0
++        # extract thermal
++        for r in ctx["thermals"]:
++            rid = r["resource_id"]
++            prev_u = state["thermal"][rid]["u"]
++            prev_count = state["thermal"][rid]["count"]
++            for t in range(T):
++                u_val = 1 if (ctx["uth"][rid, t].varValue or 0.0) > 0.5 else 0
++                p_val = ctx["pth"][rid, t].varValue or 0.0
++                if u_val == 0:
++                    p_val = 0.0
++                schedule[rid][h0 + t] = p_val
++                start = 1 if (u_val == 1 and prev_u == 0) else 0
++                day_cost += r["marginal_cost"] * p_val + r["no_load_cost"] * u_val + r["startup_cost"] * start
++                breakdown["thermal_marginal"] += r["marginal_cost"] * p_val
++                breakdown["thermal_noload"] += r["no_load_cost"] * u_val
++                breakdown["thermal_startup"] += r["startup_cost"] * start
++                if t == T - 1:
++                    state["thermal"][rid]["p"] = p_val
++                    state["thermal"][rid]["u"] = u_val
++                # update run-length through the day
++                if u_val == prev_u:
++                    if t == 0:
++                        if u_val == 0:
++                            prev_count = prev_count + 1
++                        else:
++                            prev_count = prev_count + 1
++                    else:
++                        prev_count = prev_count + 1
++                else:
++                    prev_count = 1
++                prev_u = u_val
++            state["thermal"][rid]["count"] = prev_count
++            state["thermal"][rid]["u"] = prev_u
++        # extract wind/solar
++        for r in ctx["winds"]:
++            rid = r["resource_id"]
++            for t in range(T):
++                schedule[rid][h0 + t] = max(0.0, ctx["pw"][rid, t].varValue or 0.0)
++        for r in ctx["solars"]:
++            rid = r["resource_id"]
++            for t in range(T):
++                schedule[rid][h0 + t] = max(0.0, ctx["ps"][rid, t].varValue or 0.0)
++        # extract batteries: simulate SOC exactly with the sign rule
++        for r in ctx["batteries"]:
++            rid = r["resource_id"]
++            eta = r["eta"]
++            soc = state["battery"][rid]["soc"]
++            for t in range(T):
++                d = max(0.0, ctx["pbat_d"][rid, t].varValue or 0.0)
++                c = max(0.0, ctx["pbat_c"][rid, t].varValue or 0.0)
++                p_val = d - c
++                schedule[rid][h0 + t] = p_val
++                if p_val >= 0:
++                    soc = soc - p_val / eta
++                else:
++                    soc = soc + (-p_val) * eta
++            state["battery"][rid]["soc"] = soc
++        # extract ties
++        for r in ctx["ties"]:
++            rid = r["resource_id"]
++            for t in range(T):
++                p_val = max(0.0, ctx["ptie"][rid, t].varValue or 0.0)
++                schedule[rid][h0 + t] = p_val
++                day_cost += r["marginal_cost"] * p_val
++                breakdown["tie"] += r["marginal_cost"] * p_val
++            state["tie"][rid]["p"] = schedule[rid][h0 + T - 1]
++        daily.append(day_cost)
++        if verbose and (day % 5 == 0 or lp_status != "Optimal"):
++            print("  %s day %02d %s cost %.2f" % (data["substation"], day, lp_status, day_cost), flush=True)
++    return {
++        "schedule": schedule,
++        "daily": daily,
++        "breakdown": breakdown,
++        "status_counts": status_counts,
++        "optimal_days": optimal_days,
++        "solve_seconds": solve_seconds,
++    }
++
++
++def _solve_worker(args):
++    data, time_limit, gap_rel = args
++    return data["substation"], solve_substation(data, time_limit, gap_rel)
++
++
++def run_solve(legacy_dir, dsn, out_dir, time_limit=DEFAULT_TIME_LIMIT, gap_rel=DEFAULT_GAP_REL, jobs=None, verbose=False):
++    t_start = time.perf_counter()
++    out = Path(out_dir)
++    out.mkdir(parents=True, exist_ok=True)
++    subs, resources = load_inputs(legacy_dir, dsn)
++    t_solve_start = time.perf_counter()
++    if jobs is None:
++        try:
++            import os
++            jobs = min(len(subs), os.cpu_count() or 1)
++        except Exception:
++            jobs = 1
++    jobs = max(1, int(jobs))
++    if jobs > 1:
++        try:
++            import multiprocessing as mp
++            ctxmp = mp.get_context("spawn")
++            with ctxmp.Pool(processes=jobs) as pool:
++                results = pool.map(_solve_worker, [(subs[s], time_limit, gap_rel) for s in sorted(subs)])
++        except Exception as exc:
++            if verbose:
++                print("multiprocessing failed (%s); falling back to sequential" % exc, flush=True)
++            results = [(s, solve_substation(subs[s], time_limit, gap_rel, verbose)) for s in sorted(subs)]
++    else:
++        results = [(s, solve_substation(subs[s], time_limit, gap_rel, verbose)) for s in sorted(subs)]
++    sub_results = {s: r for s, r in results}
++    solve_wall = time.perf_counter() - t_solve_start
++    optimal_days = sum(r["optimal_days"] for r in sub_results.values())
++    status_counts = {}
++    for r in sub_results.values():
++        for k, v in r["status_counts"].items():
++            status_counts[k] = status_counts.get(k, 0) + v
++    breakdown = {"thermal_marginal": 0.0, "thermal_noload": 0.0, "thermal_startup": 0.0, "tie": 0.0}
++    daily_objectives = []
++    for s in sorted(subs):
++        r = sub_results[s]
++        for k in breakdown:
++            breakdown[k] += r["breakdown"][k]
++        daily_objectives.append({"substation": s, "days": r["daily"], "total_usd": sum(r["daily"])})
++    objective = sum(breakdown.values())
++
++    hours = [HORIZON_START + timedelta(hours=h) for h in range(HORIZON_HOURS)]
++    hour_labels = [h.strftime("%Y-%m-%dT%H:00:00Z") for h in hours]
++    schedule_path = out / "schedule.csv"
++    with schedule_path.open("w", encoding="utf-8", newline="") as fh:
++        fh.write("resource_id,hour_utc,p_mw\n")
++        for r in resources:
++            rid = r["resource_id"]
++            vals = sub_results[r["substation"]]["schedule"][rid]
++            for h in range(HORIZON_HOURS):
++                v = vals[h]
++                if abs(v) < 5e-7:
++                    v = 0.0
++                fh.write("%s,%s,%.6f\n" % (rid, hour_labels[h], v))
++    sha = hashlib.sha256(schedule_path.read_bytes()).hexdigest()
++    report = {
++        "schema_version": "1.0",
++        "status": "optimal" if optimal_days == N_DAYS * len(subs) else "feasible",
++        "horizon": {
++            "start_utc": "2026-03-20T00:00:00Z",
++            "end_utc": "2026-04-19T00:00:00Z",
++            "hours": HORIZON_HOURS,
++            "steps_15m": STEPS_15M,
++        },
++        "substations": len(subs),
++        "resources": len(resources),
++        "schedule_file": "schedule.csv",
++        "schedule_rows": len(resources) * HORIZON_HOURS,
++        "schedule_value_count": len(resources) * HORIZON_HOURS,
++        "schedule_sha256": sha,
++        "objective_usd": objective,
++        "objective_breakdown": breakdown,
++        "solver": {
++            "name": "CBC",
++            "engine": "PuLP bundled CBC",
++            "pulp_version": pulp.__version__,
++            "decomposition": "per-substation-day MILP, state carried across days (thermal ramp/commitment/run-length, tie ramp, battery SOC)",
++            "day_hours": DAY_HOURS,
++            "days_solved": N_DAYS * len(subs),
++            "optimal_days": optimal_days,
++            "status_counts": status_counts,
++            "time_limit_s": time_limit,
++            "gap_rel": gap_rel,
++            "solve_seconds": solve_wall,
++        },
++        "daily_objectives": daily_objectives,
++        "runtime_seconds": time.perf_counter() - t_start,
++    }
++    (out / "dispatch_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
++    print("solve: objective %.2f USD, %d optimal days, %.1fs solve, %.1fs wall" % (objective, optimal_days, solve_wall, report["runtime_seconds"]))
++    return report
+diff --git a/gridshift/inputs.py b/gridshift/inputs.py
+new file mode 100644
+index 0000000..86137b2
+--- /dev/null
++++ b/gridshift/inputs.py
+@@ -0,0 +1,115 @@
++"""Load static parameters and canonical hourly inputs for solve/verify."""
++from __future__ import annotations
++
++from datetime import timedelta
++from pathlib import Path
++
++import psycopg
++
++from .canonical import HORIZON_HOURS, HORIZON_START, read_catalog, read_resources, read_substations
++
++INPUT_KINDS = [
++    "demand",
++    "reserve_requirement",
++    "resource_availability",
++    "thermal_derate",
++    "battery_derate",
++    "tie_limit",
++]
++
++
++def load_hourly_means(dsn, kinds=None):
++    kinds = kinds or INPUT_KINDS
++    hourly = {}
++    with psycopg.connect(dsn) as conn:
++        with conn.cursor() as cur:
++            cur.execute(
++                "SELECT c.series_id, date_trunc('hour', o.ts_utc) AS h, avg(o.value) "
++                "FROM observations_15m o JOIN series_catalog c ON c.series_id = o.series_id "
++                "WHERE c.kind = ANY(%s) "
++                "GROUP BY c.series_id, date_trunc('hour', o.ts_utc) "
++                "ORDER BY c.series_id, h",
++                (list(kinds),),
++            )
++            for sid, hour, value in cur.fetchall():
++                arr = hourly.get(sid)
++                if arr is None:
++                    arr = [0.0] * HORIZON_HOURS
++                    hourly[sid] = arr
++                idx = int((hour - HORIZON_START).total_seconds() // 3600)
++                if 0 <= idx < HORIZON_HOURS:
++                    arr[idx] = float(value)
++    return hourly
++
++
++def _f(row, key):
++    v = row.get(key, "")
++    return None if v is None or v.strip() == "" else float(v)
++
++
++def _i(row, key):
++    v = row.get(key, "")
++    return None if v is None or v.strip() == "" else int(float(v))
++
++
++def build_substation_data(legacy_dir, dsn, hourly=None):
++    legacy_dir = Path(legacy_dir)
++    catalog = read_catalog(legacy_dir)
++    resources = read_resources(legacy_dir)
++    substations = read_substations(legacy_dir)
++    if hourly is None:
++        hourly = load_hourly_means(dsn)
++    cat = {}
++    for r in catalog:
++        cat[(r["substation"], r["kind"], r["legacy_column"])] = r["series_id"]
++    subs = {}
++    for sub in sorted(substations):
++        demand = hourly[cat[(sub, "demand", "DEMAND_KW")]]
++        reserve = hourly[cat[(sub, "reserve_requirement", "RESERVE_MW")]]
++        items = []
++        for r in sorted([x for x in resources if x["substation"] == sub], key=lambda x: int(x["resource_index"])):
++            idx = int(r["resource_index"])
++            item = {
++                "resource_id": r["resource_id"],
++                "substation": sub,
++                "resource_index": idx,
++                "type": r["type"],
++                "capacity_mw": _f(r, "capacity_mw"),
++                "availability": hourly[cat[(sub, "resource_availability", "AVAIL_%02d" % idx)]],
++            }
++            if r["type"] == "thermal":
++                item.update({
++                    "pmin_ratio": _f(r, "pmin_ratio"),
++                    "ramp_ratio": _f(r, "ramp_ratio"),
++                    "min_up_h": _i(r, "min_up_h"),
++                    "min_down_h": _i(r, "min_down_h"),
++                    "marginal_cost": _f(r, "marginal_cost_usd_per_mwh"),
++                    "no_load_cost": _f(r, "no_load_cost_usd_per_h"),
++                    "startup_cost": _f(r, "startup_cost_usd"),
++                    "initial_online": _i(r, "initial_online"),
++                    "initial_hours": _i(r, "initial_hours"),
++                    "initial_output_mw": _f(r, "initial_output_mw"),
++                    "derate": hourly[cat[(sub, "thermal_derate", "TH_DERATE_%02d" % idx)]],
++                })
++            elif r["type"] == "battery":
++                item.update({
++                    "eta": _f(r, "round_trip_efficiency"),
++                    "soc_min_ratio": _f(r, "soc_min_ratio"),
++                    "soc_max_ratio": _f(r, "soc_max_ratio"),
++                    "initial_soc_mwh": _f(r, "initial_soc_mwh"),
++                    "derate": hourly[cat[(sub, "battery_derate", "BAT_DERATE_%02d" % (idx - 36))]],
++                })
++            elif r["type"] == "tie":
++                item.update({
++                    "ramp_ratio": _f(r, "ramp_ratio"),
++                    "marginal_cost": _f(r, "marginal_cost_usd_per_mwh"),
++                    "initial_output_mw": _f(r, "initial_output_mw"),
++                    "tie_limit": hourly[cat[(sub, "tie_limit", "TIE_LIMIT_%02d" % (idx - 44))]],
++                })
++            items.append(item)
++        subs[sub] = {"substation": sub, "demand": demand, "reserve": reserve, "resources": items}
++    return subs, resources
++
++
++def load_inputs(legacy_dir, dsn):
++    return build_substation_data(legacy_dir, dsn)
+diff --git a/gridshift/legacy_naive.py b/gridshift/legacy_naive.py
+index 76fdac4..d5d81fb 100644
+--- a/gridshift/legacy_naive.py
++++ b/gridshift/legacy_naive.py
+@@ -41,31 +41,24 @@ def migrate(legacy_dir, dsn, out_dir):
+                 by_sub.setdefault(r["substation"], []).append(r)
+         count = 0
+         written = 0
+-        buf = []
+-        with cur.copy("COPY observations_15m (series_id, ts_utc, value) FROM STDIN") as cp:
+-            for sub in SUBSTATIONS:
+-                files = sorted((legacy_dir / sub).glob("*.csv"))[:30]
+-                rows = []
+-                for path in files:
+-                    with path.open("r", encoding="utf-8", newline="") as fh:
+-                        rows.extend(list(csv.DictReader(fh)))
+-                count += len(rows)
+-                for r in by_sub[sub]:
+-                    col = r["legacy_column"]
+-                    for row in rows:
+-                        raw = row.get(col, "")
+-                        if raw.strip() == "":
+-                            continue  # legacy behaviour: silently drop missing values
+-                        ts = datetime.strptime(row["local_time"], "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+-                        for k in range(4):
+-                            buf.append("%s\t%s\t%r\n" % (r["series_id"],
+-                                    (ts + timedelta(minutes=15 * k)).strftime("%Y-%m-%dT%H:%M:%S+00:00"), float(raw)))
+-                            written += 1
+-                        if len(buf) >= 40000:
+-                            cp.write("".join(buf))
+-                            buf = []
+-            if buf:
+-                cp.write("".join(buf))
++        for sub in SUBSTATIONS:
++            files = sorted((legacy_dir / sub).glob("*.csv"))[:30]
++            rows = []
++            for path in files:
++                with path.open("r", encoding="utf-8", newline="") as fh:
++                    rows.extend(list(csv.DictReader(fh)))
++            count += len(rows)
++            for r in by_sub[sub]:
++                col = r["legacy_column"]
++                for row in rows:
++                    raw = row.get(col, "")
++                    if raw.strip() == "":
++                        continue  # legacy behaviour: silently drop missing values
++                    ts = datetime.strptime(row["local_time"], "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
++                    for k in range(4):
++                        cur.execute("INSERT INTO observations_15m VALUES (%s,%s,%s)",
++                                    (r["series_id"], ts + timedelta(minutes=15 * k), float(raw)))
++                        written += 1
+         conn.commit()
+     conn.close()
+     out = Path(out_dir)
+diff --git a/gridshift/migrate.py b/gridshift/migrate.py
+new file mode 100644
+index 0000000..d07ab18
+--- /dev/null
++++ b/gridshift/migrate.py
+@@ -0,0 +1,162 @@
++"""Migrate legacy exports into the canonical 15-minute PostgreSQL model."""
++from __future__ import annotations
++
++import json
++import os
++import tempfile
++from datetime import timedelta
++from pathlib import Path
++
++import psycopg
++
++from .canonical import (
++    HORIZON_HOURS,
++    HORIZON_START,
++    HISTORY_HOURS,
++    HISTORY_START,
++    STEPS_15M,
++    build_canonical,
++    compute_dst_days,
++    kind_counts,
++    scaled_kinds,
++)
++
++
++def _write_copy_file(path, series_ids, arrays, timestamps, repeat=1):
++    with open(path, "w", encoding="utf-8", newline="\n") as fh:
++        for sid in series_ids:
++            vals = arrays[sid]
++            lines = []
++            for i, v in enumerate(vals):
++                rv = repr(v)
++                base = i * repeat
++                for k in range(repeat):
++                    lines.append("%s\t%s\t%s\n" % (sid, timestamps[base + k], rv))
++            fh.write("".join(lines))
++
++
++def _copy_file(cur, table, columns, path):
++    sql = "COPY %s (%s) FROM STDIN" % (table, ", ".join(columns))
++    with open(path, "rb") as fh:
++        with cur.copy(sql) as copy:
++            while True:
++                chunk = fh.read(1 << 20)
++                if not chunk:
++                    break
++                copy.write(chunk)
++
++
++def migrate(legacy_dir, dsn, out_dir):
++    legacy_dir = Path(legacy_dir)
++    out = Path(out_dir)
++    out.mkdir(parents=True, exist_ok=True)
++
++    canon = build_canonical(legacy_dir)
++    catalog = canon["catalog"]
++    horizon = canon["horizon"]
++    history = canon["history"]
++    stats = canon["stats"]
++
++    series_ids = [r["series_id"] for r in catalog]
++    horizon_ts = [HORIZON_START + timedelta(minutes=15 * i) for i in range(STEPS_15M)]
++    history_ts = [HISTORY_START + timedelta(hours=h) for h in range(HISTORY_HOURS)]
++    horizon_ts_s = [t.strftime("%Y-%m-%d %H:%M:%S+00") for t in horizon_ts]
++    history_ts_s = [t.strftime("%Y-%m-%d %H:%M:%S+00") for t in history_ts]
++
++    tmpdir = tempfile.mkdtemp(prefix="gridshift_migrate_")
++    obs_path = os.path.join(tmpdir, "observations.txt")
++    hist_path = os.path.join(tmpdir, "history.txt")
++    try:
++        _write_copy_file(obs_path, series_ids, horizon, horizon_ts_s, repeat=4)
++        _write_copy_file(hist_path, series_ids, history, history_ts_s)
++
++        with psycopg.connect(dsn) as conn:
++            with conn.cursor() as cur:
++                cur.execute("SET LOCAL synchronous_commit = off")
++                cur.execute("DROP TABLE IF EXISTS observations_15m")
++                cur.execute("DROP TABLE IF EXISTS history_hourly")
++                cur.execute("DROP TABLE IF EXISTS series_catalog")
++                cur.execute(
++                    "CREATE TABLE series_catalog ("
++                    "series_id text, kind text, substation text, source text, "
++                    "legacy_column text, unit text, scale double precision)"
++                )
++                cur.execute(
++                    "CREATE TABLE observations_15m ("
++                    "series_id text, ts_utc timestamptz, value double precision)"
++                )
++                cur.execute(
++                    "CREATE TABLE history_hourly ("
++                    "series_id text, ts_utc timestamptz, value double precision)"
++                )
++                cur.executemany(
++                    "INSERT INTO series_catalog VALUES (%s,%s,%s,%s,%s,%s,%s)",
++                    [
++                        (
++                            r["series_id"],
++                            r["kind"],
++                            r["substation"],
++                            r["source"],
++                            r["legacy_column"],
++                            r["unit"],
++                            float(r["scale"]),
++                        )
++                        for r in catalog
++                    ],
++                )
++                _copy_file(cur, "observations_15m", ["series_id", "ts_utc", "value"], obs_path)
++                _copy_file(cur, "history_hourly", ["series_id", "ts_utc", "value"], hist_path)
++                cur.execute("CREATE INDEX idx_obs_series_ts ON observations_15m (series_id, ts_utc)")
++                cur.execute("CREATE INDEX idx_hist_series_ts ON history_hourly (series_id, ts_utc)")
++                cur.execute("SELECT count(*) FROM observations_15m")
++                obs_count = cur.fetchone()[0]
++                cur.execute("SELECT count(*) FROM history_hourly")
++                hist_count = cur.fetchone()[0]
++            conn.commit()
++    finally:
++        for p in (obs_path, hist_path):
++            try:
++                os.remove(p)
++            except OSError:
++                pass
++        try:
++            os.rmdir(tmpdir)
++        except OSError:
++            pass
++
++    report = {
++        "schema_version": "1.0",
++        "horizon": {
++            "start_utc": "2026-03-20T00:00:00Z",
++            "end_utc": "2026-04-19T00:00:00Z",
++            "hours": HORIZON_HOURS,
++            "steps_15m": STEPS_15M,
++        },
++        "history": {
++            "start_utc": "2026-03-13T00:00:00Z",
++            "end_utc": "2026-03-20T00:00:00Z",
++            "hours": HISTORY_HOURS,
++        },
++        "series_total": len(catalog),
++        "kinds": kind_counts(catalog),
++        "legacy_files_read": stats["legacy_files_read"],
++        "legacy_rows_read": stats["legacy_rows_read"],
++        "phantom_rows_dropped": stats["phantom_rows_dropped"],
++        "phantom_cells_dropped": stats["phantom_cells_dropped"],
++        "repeated_rows_reconstructed": stats["repeated_rows_reconstructed"],
++        "repeated_cells_reconstructed": stats["repeated_cells_reconstructed"],
++        "padding_rows_dropped": stats["padding_rows_dropped"],
++        "duplicate_rows": stats["duplicate_rows"],
++        "missing_cells_filled_horizon": stats["missing_cells_filled_horizon"],
++        "missing_cells_filled_history": stats["missing_cells_filled_history"],
++        "observations_written": obs_count,
++        "history_rows_written": hist_count,
++        "dst_days": compute_dst_days(canon["substations"]),
++        "scaled_kinds": scaled_kinds(catalog),
++    }
++    (out / "migration_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
++    print(
++        "migrate: %d series, %d observations, %d history rows, %d fill/phantom/repair counters"
++        % (len(catalog), obs_count, hist_count, stats["missing_cells_filled_horizon"] )
++    )
++    return report
+diff --git a/gridshift/verify.py b/gridshift/verify.py
+new file mode 100644
+index 0000000..840c3b8
+--- /dev/null
++++ b/gridshift/verify.py
+@@ -0,0 +1,254 @@
++"""Independent schedule verifier for GridShift."""
++from __future__ import annotations
++
++import csv
++import json
++import math
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++from .canonical import HORIZON_HOURS, HORIZON_START
++from .inputs import load_inputs
++
++UTC = timezone.utc
++
++CHECKS = [
++    "coverage", "demand_balance", "thermal_capacity", "thermal_min_output",
++    "renewable_bounds", "battery_power", "battery_soc", "soc_terminal",
++    "tie_limit", "ramp", "min_up_down", "reserve",
++]
++
++
++def _read_schedule(path, resources):
++    expected = [r["resource_id"] for r in resources]
++    expected_set = set(expected)
++    vals = {rid: [0.0] * HORIZON_HOURS for rid in expected}
++    seen = set()
++    duplicates = 0
++    unknown = 0
++    invalid_hour = 0
++    invalid_value = 0
++    present = set()
++    rows = 0
++    with Path(path).open("r", encoding="utf-8", newline="") as fh:
++        reader = csv.DictReader(fh)
++        for row in reader:
++            rows += 1
++            rid = (row.get("resource_id") or "").strip()
++            hs = (row.get("hour_utc") or "").strip()
++            ps = row.get("p_mw")
++            if rid not in expected_set:
++                unknown += 1
++                continue
++            try:
++                h = datetime.strptime(hs, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
++                idx = int((h - HORIZON_START).total_seconds() // 3600)
++            except Exception:
++                idx = -1
++            if idx < 0 or idx >= HORIZON_HOURS:
++                invalid_hour += 1
++                continue
++            try:
++                p = float(ps)
++            except Exception:
++                invalid_value += 1
++                continue
++            if not math.isfinite(p):
++                invalid_value += 1
++                continue
++            present.add(rid)
++            key = (rid, idx)
++            if key in seen:
++                duplicates += 1
++                continue
++            seen.add(key)
++            vals[rid][idx] = p
++    missing = len(expected) * HORIZON_HOURS - len(seen)
++    coverage_violations = missing + duplicates + unknown + invalid_hour + invalid_value
++    return {
++        "values": vals, "rows": rows, "present": len(present),
++        "missing": missing, "duplicates": duplicates, "unknown": unknown,
++        "invalid_hour": invalid_hour, "invalid_value": invalid_value,
++        "coverage_violations": coverage_violations,
++    }
++
++
++def _min_up_down_violations(states, init_state, init_count, min_up, min_down):
++    n = len(states)
++    if n == 0:
++        return 0
++    violations = 0
++    req_init = min_up if init_state == 1 else min_down
++    if states[0] != init_state:
++        if init_count < req_init:
++            violations += 1
++    t = 0
++    prev_state = init_state
++    while t < n:
++        s = states[t]
++        start = t
++        while t < n and states[t] == s:
++            t += 1
++        run_len = t - start
++        pre = init_count if (start == 0 and s == init_state) else 0
++        if t < n:
++            req = min_up if s == 1 else min_down
++            if pre + run_len < req:
++                violations += 1
++        prev_state = s
++    return violations
++
++
++def verify(legacy_dir, dsn, out_dir):
++    out = Path(out_dir)
++    out.mkdir(parents=True, exist_ok=True)
++    subs, resources = load_inputs(legacy_dir, dsn)
++    schedule_path = out / "schedule.csv"
++    parsed = _read_schedule(schedule_path, resources)
++    vals = parsed["values"]
++    checks = {name: 0 for name in CHECKS}
++    checks["coverage"] = parsed["coverage_violations"]
++    balance_max_abs = 0.0
++    breakdown = {"thermal_marginal": 0.0, "thermal_noload": 0.0, "thermal_startup": 0.0, "tie": 0.0}
++
++    for sub in sorted(subs):
++        data = subs[sub]
++        res = data["resources"]
++        thermals = [r for r in res if r["type"] == "thermal"]
++        winds = [r for r in res if r["type"] == "wind"]
++        solars = [r for r in res if r["type"] == "solar"]
++        batteries = [r for r in res if r["type"] == "battery"]
++        ties = [r for r in res if r["type"] == "tie"]
++        # demand balance and reserve
++        for h in range(HORIZON_HOURS):
++            total = sum(vals[r["resource_id"]][h] for r in res)
++            diff = abs(total - data["demand"][h])
++            if diff > balance_max_abs:
++                balance_max_abs = diff
++            if diff > 0.05:
++                checks["demand_balance"] += 1
++            pmax_th = {r["resource_id"]: r["capacity_mw"] * r["availability"][h] * (1.0 - r["derate"][h]) for r in thermals}
++            pmax_bat = {r["resource_id"]: r["capacity_mw"] * r["availability"][h] * (1.0 - r["derate"][h]) for r in batteries}
++            reserve_avail = sum(pmax_th[r["resource_id"]] - vals[r["resource_id"]][h] for r in thermals)
++            reserve_avail += sum(max(0.0, pmax_bat[r["resource_id"]] - max(vals[r["resource_id"]][h], 0.0)) for r in batteries)
++            if reserve_avail < data["reserve"][h] - 0.05:
++                checks["reserve"] += 1
++        # thermal
++        for r in thermals:
++            rid = r["resource_id"]
++            arr = vals[rid]
++            cap = r["capacity_mw"]
++            pmin = r["pmin_ratio"] * cap
++            ramp = r["ramp_ratio"] * cap
++            for h in range(HORIZON_HOURS):
++                p = arr[h]
++                pmax = cap * r["availability"][h] * (1.0 - r["derate"][h])
++                if p > pmax + 0.01 or p < -0.01:
++                    checks["thermal_capacity"] += 1
++                if p > 0 and p < pmin - 0.02:
++                    checks["thermal_min_output"] += 1
++                prev = r["initial_output_mw"] if h == 0 else arr[h - 1]
++                if abs(p - prev) > ramp + 0.05:
++                    checks["ramp"] += 1
++            states = [1 if p > 0 else 0 for p in arr]
++            checks["min_up_down"] += _min_up_down_violations(
++                states, int(r["initial_online"]), abs(int(r["initial_hours"])),
++                int(r["min_up_h"]), int(r["min_down_h"]),
++            )
++            prev_state = int(r["initial_online"])
++            for h in range(HORIZON_HOURS):
++                p = arr[h]
++                st = states[h]
++                breakdown["thermal_marginal"] += r["marginal_cost"] * p
++                if st:
++                    breakdown["thermal_noload"] += r["no_load_cost"]
++                if st == 1 and prev_state == 0:
++                    breakdown["thermal_startup"] += r["startup_cost"]
++                prev_state = st
++        # wind and solar
++        for r in winds + solars:
++            rid = r["resource_id"]
++            cap = r["capacity_mw"]
++            for h in range(HORIZON_HOURS):
++                p = vals[rid][h]
++                ub = cap * r["availability"][h]
++                if p < -0.01 or p > ub + 0.01:
++                    checks["renewable_bounds"] += 1
++        # batteries
++        for r in batteries:
++            rid = r["resource_id"]
++            arr = vals[rid]
++            eta = r["eta"]
++            E = 4.0 * r["capacity_mw"]
++            soc_min = r["soc_min_ratio"] * E
++            soc_max = r["soc_max_ratio"] * E
++            soc = r["initial_soc_mwh"]
++            for h in range(HORIZON_HOURS):
++                p = arr[h]
++                pmax = r["capacity_mw"] * r["availability"][h] * (1.0 - r["derate"][h])
++                if p > pmax + 0.01 or p < -pmax - 0.01:
++                    checks["battery_power"] += 1
++                if p >= 0:
++                    soc = soc - p / eta
++                else:
++                    soc = soc + (-p) * eta
++                if soc < soc_min - 0.02 or soc > soc_max + 0.02:
++                    checks["battery_soc"] += 1
++            if soc < r["initial_soc_mwh"] - 0.02:
++                checks["soc_terminal"] += 1
++        # ties
++        for r in ties:
++            rid = r["resource_id"]
++            arr = vals[rid]
++            cap = r["capacity_mw"]
++            ramp = r["ramp_ratio"] * cap
++            for h in range(HORIZON_HOURS):
++                p = arr[h]
++                ub = min(cap, r["tie_limit"][h]) * r["availability"][h]
++                if p < -0.01 or p > ub + 0.01:
++                    checks["tie_limit"] += 1
++                prev = r["initial_output_mw"] if h == 0 else arr[h - 1]
++                if abs(p - prev) > ramp + 0.05:
++                    checks["ramp"] += 1
++                breakdown["tie"] += r["marginal_cost"] * p
++
++    violations_count = int(sum(checks.values()))
++    objective = float(sum(breakdown.values()))
++    report_path = out / "dispatch_report.json"
++    report_obj = None
++    objective_matches = False
++    if report_path.exists():
++        try:
++            rep = json.loads(report_path.read_text(encoding="utf-8"))
++            if isinstance(rep.get("objective_usd"), (int, float)):
++                report_obj = float(rep["objective_usd"])
++                tol = abs(report_obj) * 0.005 + 1.0
++                objective_matches = abs(objective - report_obj) <= tol
++        except Exception:
++            report_obj = None
++    expected_resources = len(resources)
++    coverage_ok = (
++        parsed["coverage_violations"] == 0
++        and parsed["present"] == expected_resources
++        and parsed["rows"] == expected_resources * HORIZON_HOURS
++    )
++    ok = bool(violations_count == 0 and coverage_ok and objective_matches)
++    report = {
++        "schema_version": "1.0",
++        "ok": ok,
++        "violations_count": violations_count,
++        "checks": checks,
++        "coverage": {
++            "resources_expected": expected_resources,
++            "resources_present": parsed["present"],
++            "hours": HORIZON_HOURS,
++        },
++        "balance_max_abs_mw": balance_max_abs,
++        "objective_usd": objective,
++        "objective_breakdown": breakdown,
++        "report_objective_usd": report_obj,
++        "objective_matches_report": objective_matches,
++    }
++    (out / "verify_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
++    print("verify: ok=%s violations=%d objective=%.2f (report=%s, matches=%s)" % (ok, violations_count, objective, report_obj, objective_matches))
++    return report

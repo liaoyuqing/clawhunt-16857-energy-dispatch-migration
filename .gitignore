@@ -1,0 +1,17 @@
+.mutants/
+_localdata/
+trial/
+clean/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.tar.gz
+REQUIREMENT.md
+REVIEW.md
+REVIEW-*.md
+HANDOFF.md
+session-id.txt
+assets.json
+draft-result.json
+_dbg*.py
+_proto*.py

@@ -1,0 +1,9 @@
+Apache License, Version 2.0 (notice)
+
+The IANA timezone data distributed in the tzdata Python wheel is licensed under
+the Apache License, Version 2.0. A copy of the license is available at:
+https://www.apache.org/licenses/LICENSE-2.0
+
+The tzdata package is installed at image build time from PyPI and is not
+redistributed inside this repository. Its copyright and license notice are
+carried by the wheel metadata (tzdata 2025.1).

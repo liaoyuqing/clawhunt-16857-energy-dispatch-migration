@@ -1,0 +1,195 @@
+FFFFFFFFFFFFFFF.FF...FFFFFFF                                             [100%]
+=================================== FAILURES ===================================
+_________________________ test_migrate_cli_and_report __________________________
+/tests/test_outputs.py:121: in test_migrate_cli_and_report
+    assert report["schema_version"] == "1.0"
+E   AssertionError: assert '0.9-legacy' == '1.0'
+E     
+E     - 1.0
+E     + 0.9-legacy
+______________________________ test_catalog_table ______________________________
+/tests/test_outputs.py:142: in test_catalog_table
+    cur.execute("SELECT series_id, kind, substation, source, legacy_column, unit, scale FROM series_catalog")
+/usr/local/lib/python3.11/site-packages/psycopg/cursor.py:97: in execute
+    raise ex.with_traceback(None)
+E   psycopg.errors.UndefinedColumn: column "source" does not exist
+E   LINE 1: SELECT series_id, kind, substation, source, legacy_column, u...
+E                                               ^
+___________________________ test_observations_shape ____________________________
+/tests/test_outputs.py:163: in test_observations_shape
+    assert total == 2880000 == dataset["counts"]["observations_written"]
+E   assert 2837564 == 2880000
+______________________________ test_history_shape ______________________________
+/tests/test_outputs.py:172: in test_history_shape
+    cur.execute("SELECT count(*), count(DISTINCT series_id), min(ts_utc), max(ts_utc) FROM history_hourly")
+/usr/local/lib/python3.11/site-packages/psycopg/cursor.py:97: in execute
+    raise ex.with_traceback(None)
+E   psycopg.errors.UndefinedTable: relation "history_hourly" does not exist
+E   LINE 1: ...ISTINCT series_id), min(ts_utc), max(ts_utc) FROM history_ho...
+E                                                                ^
+_______________________ test_values_finite_and_not_null ________________________
+/tests/test_outputs.py:186: in test_values_finite_and_not_null
+    cur.execute("SELECT count(*) FROM history_hourly WHERE value IS NULL OR value = 'NaN'::float8 OR value = 'Infinity'::float8 OR value = '-Infinity'::float8")
+/usr/local/lib/python3.11/site-packages/psycopg/cursor.py:97: in execute
+    raise ex.with_traceback(None)
+E   psycopg.errors.UndefinedTable: relation "history_hourly" does not exist
+E   LINE 1: SELECT count(*) FROM history_hourly WHERE value IS NULL OR v...
+E                                ^
+__________________________ test_demand_scale_applied ___________________________
+/tests/test_outputs.py:195: in test_demand_scale_applied
+    assert len(rows) == 2880
+E   AssertionError: assert 2832 == 2880
+E    +  where 2832 = len([(datetime.datetime(2026, 3, 18, 0, 0, tzinfo=zoneinfo.ZoneInfo(key='Etc/UTC')), 289140.3), (datetime.datetime(2026, 3...Etc/UTC')), 268676.6), (datetime.datetime(2026, 3, 18, 1, 15, tzinfo=zoneinfo.ZoneInfo(key='Etc/UTC')), 268676.6), ...])
+_____________________ test_system_price_scale_and_mapping ______________________
+/tests/test_outputs.py:214: in test_system_price_scale_and_mapping
+    assert len(rows) == 2880
+E   assert 0 == 2880
+E    +  where 0 = len([])
+___________________ test_dst_spring_forward_phantom_dropped ____________________
+/tests/test_outputs.py:249: in test_dst_spring_forward_phantom_dropped
+    assert abs(rows[(base + 0) * 4 + k][1] - v1 * scale) < 1e-6
+E   assert 0.0119999999999999 < 1e-06
+E    +  where 0.0119999999999999 = abs((0.945 - (0.933 * 1.0)))
+________________ test_dst_fall_back_repeated_hour_reconstructed ________________
+/tests/test_outputs.py:265: in test_dst_fall_back_repeated_hour_reconstructed
+    assert abs(rows[idx * 4 + k][1] - v23) < 1e-6
+E   assert 263939.34 < 1e-06
+E    +  where 263939.34 = abs((264257.0 - 317.66))
+___________________ test_blank_interpolation_matches_oracle ____________________
+/tests/test_outputs.py:278: in test_blank_interpolation_matches_oracle
+    assert abs(rows[h * 4][1] - exp[h]) < 1e-6, "hour %d differs from interpolated expectation" % h
+E   AssertionError: hour 0 differs from interpolated expectation
+E   assert 292756.8979 < 1e-06
+E    +  where 292756.8979 = abs((293020.8 - 263.90209999999996))
+_____________________ test_history_backfill_matches_oracle _____________________
+/tests/test_outputs.py:285: in test_history_backfill_matches_oracle
+    cur.execute("SELECT value FROM history_hourly WHERE series_id=%s ORDER BY ts_utc", (sid,))
+/usr/local/lib/python3.11/site-packages/psycopg/cursor.py:97: in execute
+    raise ex.with_traceback(None)
+E   psycopg.errors.UndefinedTable: relation "history_hourly" does not exist
+E   LINE 1: SELECT value FROM history_hourly WHERE series_id=$1 ORDER BY...
+E                             ^
+____________________ test_sampled_grid_values_match_oracle _____________________
+/tests/test_outputs.py:304: in test_sampled_grid_values_match_oracle
+    assert abs(v - dataset["hourly"][sid][idx % 720]) < 1e-6, "series %s hour %d mismatch" % (sid, idx % 720)
+E   AssertionError: series s0012 hour 11 mismatch
+E   assert 0.0040000000000000036 < 1e-06
+E    +  where 0.0040000000000000036 = abs((0.972 - 0.976))
+__________________________ test_15min_zero_order_hold __________________________
+/tests/test_outputs.py:315: in test_15min_zero_order_hold
+    assert abs(quarters[0] - dataset["hourly"][sid][hour]) < 1e-6
+E   assert 0.0020000000000000018 < 1e-06
+E    +  where 0.0020000000000000018 = abs((0.98 - 0.982))
+__________________________ test_migrate_is_idempotent __________________________
+/tests/test_outputs.py:331: in test_migrate_is_idempotent
+    assert before[key] == after[key], "report field %s changed on rerun" % key
+E   KeyError: 'history_rows_written'
+__________________________ test_solve_cli_and_report ___________________________
+/tests/test_outputs.py:346: in test_solve_cli_and_report
+    assert report["schema_version"] == "1.0"
+E   AssertionError: assert '0.9-legacy' == '1.0'
+E     
+E     - 1.0
+E     + 0.9-legacy
+_____________________________ test_demand_balance ______________________________
+/tests/test_outputs.py:376: in test_demand_balance
+    assert checked["violations"]["demand_balance"] == 0, checked["examples"]
+E   AssertionError: {'demand_balance': {'error_mw': 266054.5854, 'hour': 0, 'substation': 'sub-01'}, 'min_up_down': {'detail': 'min_down',...': 0, 'resource_id': 'sub-01.res-01'}, 'reserve': {'headroom_mw': -265147.485, 'hour': 0, 'substation': 'sub-01'}, ...}
+E   assert 8640 == 0
+______________________ test_thermal_limits_and_min_output ______________________
+/tests/test_outputs.py:381: in test_thermal_limits_and_min_output
+    assert checked["violations"]["thermal_capacity"] == 0, checked["examples"]
+E   AssertionError: {'demand_balance': {'error_mw': 266054.5854, 'hour': 0, 'substation': 'sub-01'}, 'min_up_down': {'detail': 'min_down',...': 0, 'resource_id': 'sub-01.res-01'}, 'reserve': {'headroom_mw': -265147.485, 'hour': 0, 'substation': 'sub-01'}, ...}
+E   assert 103680 == 0
+_______________________________ test_ramp_limits _______________________________
+/tests/test_outputs.py:400: in test_ramp_limits
+    assert checked["violations"]["ramp"] == 0, checked["examples"]
+E   AssertionError: {'demand_balance': {'error_mw': 266054.5854, 'hour': 0, 'substation': 'sub-01'}, 'min_up_down': {'detail': 'min_down',...': 0, 'resource_id': 'sub-01.res-01'}, 'reserve': {'headroom_mw': -265147.485, 'hour': 0, 'substation': 'sub-01'}, ...}
+E   assert 25353 == 0
+____________________________ test_min_up_down_times ____________________________
+/tests/test_outputs.py:404: in test_min_up_down_times
+    assert checked["violations"]["min_up_down"] == 0, checked["examples"]
+E   AssertionError: {'demand_balance': {'error_mw': 266054.5854, 'hour': 0, 'substation': 'sub-01'}, 'min_up_down': {'detail': 'min_down',...': 0, 'resource_id': 'sub-01.res-01'}, 'reserve': {'headroom_mw': -265147.485, 'hour': 0, 'substation': 'sub-01'}, ...}
+E   assert 18 == 0
+____________________________ test_spinning_reserve _____________________________
+/tests/test_outputs.py:408: in test_spinning_reserve
+    assert checked["violations"]["reserve"] == 0, checked["examples"]
+E   AssertionError: {'demand_balance': {'error_mw': 266054.5854, 'hour': 0, 'substation': 'sub-01'}, 'min_up_down': {'detail': 'min_down',...': 0, 'resource_id': 'sub-01.res-01'}, 'reserve': {'headroom_mw': -265147.485, 'hour': 0, 'substation': 'sub-01'}, ...}
+E   assert 8640 == 0
+____________________ test_objective_matches_recomputed_cost ____________________
+/tests/test_outputs.py:415: in test_objective_matches_recomputed_cost
+    assert diff <= 1.0 + 0.005 * abs(checked["objective_usd"]), "report %s vs recomputed %s" % (
+E   AssertionError: report 0.0 vs recomputed 135371995265.8963
+E   assert 135371995265.8963 <= (1.0 + (0.005 * 135371995265.8963))
+E    +  where 135371995265.8963 = abs(135371995265.8963)
+_____________________ test_objective_within_oracle_budget ______________________
+/tests/test_outputs.py:428: in test_objective_within_oracle_budget
+    assert low <= cost <= high, "cost %.2f outside [%.2f, %.2f] (oracle %.2f)" % (
+E   AssertionError: cost 135371995265.90 outside [34904319.88, 70855769.36] (oracle 69808639.76)
+E   assert 135371995265.8963 <= 70855769.3564
+__________________________ test_all_constraints_clean __________________________
+/tests/test_outputs.py:433: in test_all_constraints_clean
+    assert checked["violations_total"] == 0, checked["violations"]
+E   AssertionError: {'battery_power': 0, 'battery_soc': 0, 'coverage': 0, 'demand_balance': 8640, ...}
+E   assert 146331 == 0
+_______________________________ test_verify_cli ________________________________
+/tests/test_outputs.py:443: in test_verify_cli
+    assert all(v == 0 for v in report["checks"].values())
+E   KeyError: 'checks'
+=============================== warnings summary ===============================
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:475: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/nodeids: [Errno 30] Read-only file system: '/tests/pytest-cache-files-_gh0klhc'
+    config.cache.set("cache/nodeids", sorted(self.cached_nodeids))
+
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:429
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:429: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/lastfailed: [Errno 30] Read-only file system: '/tests/pytest-cache-files-9kil47ct'
+    config.cache.set("cache/lastfailed", self.lastfailed)
+
+../usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51
+  /usr/local/lib/python3.11/site-packages/_pytest/stepwise.py:51: PytestCacheWarning: could not create cache path /tests/.pytest_cache/v/cache/stepwise: [Errno 30] Read-only file system: '/tests/pytest-cache-files-jf1a4w4s'
+    session.config.cache.set(STEPWISE_CACHE_DIR, [])
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED ../tests/test_outputs.py::test_migrate_cli_and_report - AssertionError...
+FAILED ../tests/test_outputs.py::test_catalog_table - psycopg.errors.Undefine...
+FAILED ../tests/test_outputs.py::test_observations_shape - assert 2837564 == ...
+FAILED ../tests/test_outputs.py::test_history_shape - psycopg.errors.Undefine...
+FAILED ../tests/test_outputs.py::test_values_finite_and_not_null - psycopg.er...
+FAILED ../tests/test_outputs.py::test_demand_scale_applied - AssertionError: ...
+FAILED ../tests/test_outputs.py::test_system_price_scale_and_mapping - assert...
+FAILED ../tests/test_outputs.py::test_dst_spring_forward_phantom_dropped - as...
+FAILED ../tests/test_outputs.py::test_dst_fall_back_repeated_hour_reconstructed
+FAILED ../tests/test_outputs.py::test_blank_interpolation_matches_oracle - As...
+FAILED ../tests/test_outputs.py::test_history_backfill_matches_oracle - psyco...
+FAILED ../tests/test_outputs.py::test_sampled_grid_values_match_oracle - Asse...
+FAILED ../tests/test_outputs.py::test_15min_zero_order_hold - assert 0.002000...
+FAILED ../tests/test_outputs.py::test_migrate_is_idempotent - KeyError: 'hist...
+FAILED ../tests/test_outputs.py::test_solve_cli_and_report - AssertionError: ...
+FAILED ../tests/test_outputs.py::test_demand_balance - AssertionError: {'dema...
+FAILED ../tests/test_outputs.py::test_thermal_limits_and_min_output - Asserti...
+FAILED ../tests/test_outputs.py::test_ramp_limits - AssertionError: {'demand_...
+FAILED ../tests/test_outputs.py::test_min_up_down_times - AssertionError: {'d...
+FAILED ../tests/test_outputs.py::test_spinning_reserve - AssertionError: {'de...
+FAILED ../tests/test_outputs.py::test_objective_matches_recomputed_cost - Ass...
+FAILED ../tests/test_outputs.py::test_objective_within_oracle_budget - Assert...
+FAILED ../tests/test_outputs.py::test_all_constraints_clean - AssertionError:...
+FAILED ../tests/test_outputs.py::test_verify_cli - KeyError: 'checks'
+24 failed, 4 passed, 3 warnings in 58.54s
+
+ Network grid16857_default Creating 
+ Network grid16857_default Created 
+ Container grid16857-db-1 Creating 
+ Container grid16857-db-1 Created 
+ Container grid16857-db-1 Starting 
+ Container grid16857-db-1 Started 
+ Container grid16857-db-1 Waiting 
+ Container grid16857-db-1 Healthy 
+ Container grid16857-app-run-36ef4ea60c48 Creating 
+ Container grid16857-app-run-36ef4ea60c48 Created 
+
+=== grading summary ===
+variant=baseline
+pytest_exit=1
+reward=0
+elapsed_seconds=68.6

@@ -1,0 +1,8 @@
+GNU Lesser General Public License v3.0 (notice)
+
+psycopg and psycopg-binary 3.2.3 are licensed under the GNU Lesser General
+Public License v3.0. The full license text is available at:
+https://www.gnu.org/licenses/lgpl-3.0.html
+
+psycopg is installed at image build time from PyPI and is not redistributed
+inside this repository. This task only links to it as a runtime dependency.
